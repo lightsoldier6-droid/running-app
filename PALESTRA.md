@@ -63,6 +63,7 @@ Quando termini:
 
 - inserisci nome, RPE complessivo e note;
 - se hai cambiato esercizi o serie, scegli se aggiornare la scheda o salvarne una nuova;
+- se sono passate più di 3 ore dall'inizio (allenamento dimenticato aperto), l'app chiede la **durata vera** in minuti e la usa al posto del tempo trascorso;
 - il riepilogo mostra durata, serie, kg sollevati e i **record personali** battuti: carico più alto, massimale stimato, più ripetizioni, tempo più lungo.
 
 ## Progressione
@@ -89,7 +90,7 @@ Calcolata da `prescribe` in `palestra/engine.js`, sulla base dell'ultima volta c
 - **serie per muscolo**: 1 serie al muscolo principale, ½ a quelli che aiutano;
 - **mappa dei muscoli** (davanti e dietro), colorata in base alle serie;
 - **calendario** mensile con gli allenamenti e le settimane di fila con almeno una seduta;
-- **storico**: tocca un allenamento per i dettagli, per ripeterlo, salvarlo come scheda o eliminarlo.
+- **storico**: tocca un allenamento per i dettagli, per ripeterlo, salvarlo come scheda o eliminarlo. **Correggi durata e fatica** cambia durata (o ora di fine vera) e RPE di un allenamento già salvato (es. chiuso il giorno dopo): si aggiornano carico e fatica in RunPlan.
 
 ## Notifica a fine recupero
 
