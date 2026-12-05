@@ -492,6 +492,7 @@ function detailModal(id) {
     ${h.exercises.filter(e => e.sets.some(x => x.done)).map(e => `<div class="gdet"><b>${esc(e.variant.name)}</b><span>${e.sets.filter(x => x.done).map(x => (x.kind === 'warmup' ? 'R ' : '') + setText(e.variant, x)).join(' · ')}</span></div>`).join('')}
     ${h.note ? `<p>${esc(h.note)}</p>` : ''}
     <div class="grow"><button class="btn" data-action="repeat" data-id="${esc(h.id)}">Ripeti</button><button class="btn btn2" data-action="save-as-routine" data-id="${esc(h.id)}">Salva come scheda</button></div>
+    <button class="hlink2" data-action="fix-done" data-id="${esc(h.id)}">Correggi durata e fatica</button>
     <button class="hlink2" data-action="delete" data-id="${esc(h.id)}">Elimina allenamento</button>`);
 }
 
@@ -549,10 +550,10 @@ const itemsFrom = exs => exs.filter(e => e.sets.some(x => x.done && x.kind !== '
   const [lo, hi] = e.presc ? [e.presc.lo, e.presc.hi] : E.parseRange(e.target);
   return { ex: e.variant.id, sets: e.sets.filter(x => x.done && x.kind !== 'warmup').length, lo, hi, rest: e.rest, note: e.note || '' };
 });
-function finish({ rpe, note, name, update, saveNew }) {
+function finish({ rpe, note, name, update, saveNew, minutes }) {
   const a = clone(state.active);
   a.exercises = a.exercises.map(e => ({ ...e, sets: e.sets.filter(x => x.done) })).filter(e => e.sets.length);
-  a.endedAt = Date.now();
+  a.endedAt = minutes > 0 ? a.startedAt + minutes * 60000 : Date.now(); // durata corretta a mano se l'avevi lasciato aperto
   a.minutes = Math.max(1, Math.round((a.endedAt - a.startedAt) / 60000));
   a.rpe = rpe;
   a.note = note;
@@ -754,6 +755,15 @@ document.addEventListener('click', ev => {
     return r && !differsFromRoutine(h, r) ? startWorkout({ routine: r }) : startWorkout({ name: nameOf(h), exercises: itemsFrom(h.exercises).map(x => plannedExercise(x, p)) });
   }
   if (act === 'save-as-routine') { const h = state.history.find(x => x.id === k); state.routines.push(routineFrom(nameOf(h), '', itemsFrom(h.exercises))); save(); close(); render(); return toast('Salvato fra le schede.'); }
+  if (act === 'fix-done') {
+    const h = state.history.find(x => x.id === k);
+    if (!h) return;
+    const hm = t => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    return openModal('Correggi allenamento', `<p class="muted">${dayLabel(h.date)}${h.startedAt ? ' · iniziato alle ' + hm(h.startedAt) : ''} · registrato ${Math.round(h.minutes)} min. Se hai dimenticato di terminarlo, metti l’ora di fine vera o la durata: cambiano carico e fatica in RunPlan.</p>
+      <form id="fix-form" data-id="${esc(h.id)}">${h.startedAt ? '<label>Ora di fine vera</label><input name="end" type="time">' : ''}<label>Durata in minuti · usata se non metti l’ora di fine</label><input name="minutes" type="number" min="1" max="600" value="${Math.min(600, Math.round(h.minutes))}" required>
+      <label>Fatica complessiva · RPE da 1 a 10</label><input name="rpe" type="number" min="1" max="10" value="${h.rpe}" required>
+      <button class="btn">Salva correzione</button></form>`);
+  }
   if (act === 'delete') return confirmAction('Eliminare l’allenamento?', 'Sparisce dallo storico, dalle statistiche e dal carico di RunPlan.', () => { state.history = state.history.filter(h => h.id !== k); save(); render(); });
   if (act === 'export') {
     const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
@@ -774,6 +784,7 @@ document.addEventListener('click', ev => {
     const r = routineById(state.active.routineId), changed = r && differsFromRoutine(state.active, r);
     return openModal('Fine allenamento', `<p class="muted">${n} serie in ${duration((Date.now() - state.active.startedAt) / 1000)}. Le serie non spuntate non vengono salvate.</p>
       <form id="finish-form"><label>Nome</label><input name="name" maxlength="60" value="${esc(state.active.name)}">
+      ${Date.now() - state.active.startedAt > 3 * 36e5 ? `<label>Durata vera in minuti · sono passate ${Math.floor((Date.now() - state.active.startedAt) / 36e5)} ore, forse non l’avevi chiuso</label><input name="minutes" type="number" min="1" max="600" value="${r ? routineMinutes(r) : 60}" required>` : ''}
       <label>Fatica complessiva · RPE da 1 a 10</label><input name="rpe" type="number" min="1" max="10" value="7" required>
       <label>Note</label><input name="note" maxlength="500" placeholder="Gambe, energia, prossima corsa…">
       ${changed ? `<label class="gtoggle"><input type="checkbox" name="update"> Aggiorna la scheda «${esc(r.name)}» con esercizi e serie di oggi</label>` : ''}
@@ -899,7 +910,24 @@ document.addEventListener('submit', ev => {
   ev.preventDefault();
   if (!f.reportValidity()) return;
   const d = Object.fromEntries(new FormData(f));
-  if (f.id === 'finish-form') return finish({ rpe: Math.round(+d.rpe), note: d.note || '', name: (d.name || '').trim(), update: !!d.update, saveNew: !!d.saveNew });
+  if (f.id === 'finish-form') return finish({ rpe: Math.round(+d.rpe), note: d.note || '', name: (d.name || '').trim(), update: !!d.update, saveNew: !!d.saveNew, minutes: d.minutes ? Math.round(+d.minutes) : 0 });
+  if (f.id === 'fix-form') {
+    const h = state.history.find(x => x.id === f.dataset.id);
+    if (!h) return close();
+    let min = Math.round(+d.minutes);
+    if (d.end && h.startedAt) { // ora di fine: lo stesso giorno dell'inizio, o il giorno dopo se è prima dell'inizio
+      const [hh, mm] = d.end.split(':').map(Number), e = new Date(h.startedAt);
+      e.setHours(hh, mm, 0, 0);
+      if (e.getTime() <= h.startedAt) e.setDate(e.getDate() + 1);
+      min = Math.round((e.getTime() - h.startedAt) / 60000);
+      if (min > 600) return toast('Con quell’ora di fine sarebbero più di 10 ore: controlla.');
+    }
+    h.minutes = Math.max(1, min);
+    h.rpe = Math.round(+d.rpe);
+    if (h.startedAt) h.endedAt = h.startedAt + h.minutes * 60000; // anche il "recupero da" riparte dalla fine vera
+    save(); close(); render();
+    return toast('Allenamento corretto: carico aggiornato.');
+  }
   if (f.id === 'timer-form') { unlockAudio(); startTimer(+d.seconds, 'Timer finito.'); return close(); }
   if (f.id === 'rest-form') { state.active.exercises[+f.dataset.index].rest = +d.seconds; save(); close(); return render(); }
   if (f.id === 'custom-form') {
