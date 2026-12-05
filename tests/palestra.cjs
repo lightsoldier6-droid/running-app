@@ -180,7 +180,7 @@ test('cosa inserire dopo: spazi scoperti, settimana, corsa di domani', () => {
 });
 
 // ---- interfaccia, con un DOM finto ----
-function app(storage = {}) {
+function app(storage = {}, gymBridge = null) {
   const els = {}, listeners = {};
   const el = () => ({ innerHTML: '', textContent: '', open: false, dataset: {}, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, showModal() { this.open = true; }, close() { this.open = false; }, getBoundingClientRect: () => ({ left: 0, right: 500, top: 0, bottom: 500 }) });
   const store = { ...storage };
@@ -194,6 +194,7 @@ function app(storage = {}) {
     addEventListener() {}, scrollTo() {},
   };
   c.window = c;
+  if (gymBridge) { c.parent = { RunPlanGym: gymBridge }; c.location.search = '?embed=runplan'; c.URLSearchParams = URLSearchParams; }
   vm.createContext(c);
   vm.runInContext(read('palestra/data.js') + read('palestra/engine.js') + read('palestra/app.js'), c);
   const run = s => vm.runInContext(s, c);
@@ -405,4 +406,23 @@ test('allenamento lasciato aperto: durata vera alla chiusura e correzione dal de
   submit('fix-form', { end: '20:10', minutes: '55', rpe: '6' }, { id });
   assert.equal(run('state.history[0].minutes'), 85);
   assert.equal(run('new Date(state.history[0].endedAt).getHours()'), 20);
+});
+
+test('promemoria push se l’allenamento resta aperto 2 ore: programmato all’inizio, tolto alla fine', () => {
+  const log = [];
+  const restPush = { status: () => 'on', schedule() {}, cancel() {}, done() {}, remind: (at, body, keep) => log.push(['remind', at, keep]), unremind: () => log.push(['unremind']) };
+  const { run, click, submit } = app({}, { restPush, changed() {}, runWeek: () => null });
+  click('new-routine');
+  run('picker = { mode: "routine", index: null, sel: [] }; pickApply(["bench-db"])');
+  click('start', { id: run('editId') });
+  const start = run('state.active.startedAt');
+  assert.deepEqual(log.at(-1).slice(0, 2), ['remind', start + 120 * 60000]);
+  run('state.active.exercises[0].sets[0].kg = 20; state.active.exercises[0].sets[0].reps = 10; state.active.exercises[0].sets[0].done = true');
+  click('finish');
+  submit('finish-form', { name: '', rpe: '7', note: '' });
+  assert.deepEqual(log.at(-1), ['unremind']);
+  // annullato: tolto anche così
+  click('start', { id: run('editId') });
+  click('discard'); click('confirm');
+  assert.deepEqual(log.at(-1), ['unremind']);
 });
