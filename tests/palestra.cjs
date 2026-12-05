@@ -198,7 +198,9 @@ function app(storage = {}) {
   vm.runInContext(read('palestra/data.js') + read('palestra/engine.js') + read('palestra/app.js'), c);
   const run = s => vm.runInContext(s, c);
   const click = (action, data = {}) => listeners.click[0]({ target: { closest: q => (q === '[data-action]' ? { dataset: { action, ...data } } : null) } });
-  return { run, click, store, els };
+  const submit = (id, d, dataset = {}) => listeners.submit[0]({ preventDefault() {}, target: { id, dataset, _d: d, closest: q => (q === '#modal' ? {} : null), reportValidity: () => true } });
+  c.FormData = function (f) { return Object.entries(f._d); };
+  return { run, click, submit, store, els };
 }
 
 test('primo avvio: nessuna scheda preconfezionata, nessuna traccia di corsa', () => {
@@ -374,4 +376,33 @@ test('RunPlan: gli allenamenti entrano come "altri sport" e la settimana del pia
   const sw = read('sw.js');
   for (const f of ['palestra/index.html', 'palestra/app.js', 'palestra/engine.js', 'palestra/data.js', 'palestra/palestra.css', 'gym-bridge.js']) assert.ok(sw.includes(`'${f}'`), f);
   for (const f of sw.match(/'[^':]+\.(?:js|css|html|png|webmanifest)'/g)) assert.ok(fs.existsSync(path.join(ROOT, f.slice(1, -1))), `manca ${f}`);
+});
+
+test('allenamento lasciato aperto: durata vera alla chiusura e correzione dal dettaglio', () => {
+  const { run, click, submit, els } = app();
+  click('new-routine');
+  run('picker = { mode: "routine", index: null, sel: [] }; pickApply(["bench-db"])');
+  click('start', { id: run('editId') });
+  run('state.active.startedAt = Date.now() - 26 * 36e5; state.active.exercises[0].sets.forEach(x => { x.kg = 20; x.reps = 10; x.done = true; })');
+  click('finish');
+  assert.match(els['#modal'].innerHTML, /Durata vera in minuti/);
+  submit('finish-form', { name: '', rpe: '7', note: '', minutes: '70' });
+  assert.equal(run('state.history[0].minutes'), 70);
+  assert.equal(run('state.history[0].endedAt - state.history[0].startedAt'), 70 * 60000);
+  // già chiuso con la durata sbagliata: si corregge dal dettaglio
+  run('state.history[0].minutes = 1500; state.history[0].endedAt = Date.now()');
+  const id = run('state.history[0].id');
+  click('detail', { id });
+  assert.match(els['#modal'].innerHTML, /Correggi durata e fatica/);
+  click('fix-done', { id });
+  assert.match(els['#modal'].innerHTML, /value="600"/); // durata assurda limitata al massimo del campo
+  submit('fix-form', { minutes: '55', rpe: '6' }, { id });
+  assert.equal(run('state.history[0].minutes'), 55);
+  assert.equal(run('state.history[0].rpe'), 6);
+  assert.equal(run('state.history[0].endedAt - state.history[0].startedAt'), 55 * 60000);
+  // con l'ora di fine: minuti calcolati dall'inizio
+  run('{ const d = new Date(); d.setHours(18, 45, 0, 0); state.history[0].startedAt = d.getTime(); }');
+  submit('fix-form', { end: '20:10', minutes: '55', rpe: '6' }, { id });
+  assert.equal(run('state.history[0].minutes'), 85);
+  assert.equal(run('new Date(state.history[0].endedAt).getHours()'), 20);
 });
