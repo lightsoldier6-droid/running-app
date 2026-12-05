@@ -100,6 +100,7 @@ Come funziona:
 
 - quando parte un recupero (o lo cambi con ±15), `RunPlanGym.restPush` (`gym-bridge.js`) chiama la Cloud Function `restSchedule`, che mette in coda in Cloud Tasks un invio all'ora di fine. *Salta*, *Annulla* e la fine dell'allenamento lo tolgono (`restCancel`);
 - all'ora giusta `restFire` manda la notifica Web Push (chiavi VAPID) con la prossima serie; `sw.js` la mostra. Se l'app è aperta in primo piano la notifica si chiude subito, perché lì suona già il timer;
+- **allenamento rimasto aperto**: all'inizio di un allenamento si programma anche un promemoria a 2 ore dall'inizio (`restSchedule` con `tag: 'open'`, `RunPlanGym.restPush.remind`): «Allenamento ancora aperto… premi Termina». *Termina* e *Annulla* lo tolgono; all'apertura dell'app viene tolto se l'allenamento è stato chiuso su un altro dispositivo. Stesso interruttore della notifica di recupero;
 - nessun dato salvato: l'indirizzo push del dispositivo viaggia dentro il task. Attivazione per dispositivo in `localStorage['rp_restpush']`.
 
 Codice in `functions/` (regione `europe-west1`). La chiave VAPID privata sta in `functions/.env`, **solo in locale** (esclusa da Git); la pubblica è anche in `gym-bridge.js`. Pubblicazione, dalla cartella del progetto, con il piano Blaze attivo:

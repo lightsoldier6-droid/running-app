@@ -55,7 +55,7 @@
   function restPush() {
     const FN = 'https://europe-west1-runplan-359bd.cloudfunctions.net/';
     const VAPID = 'BGMhX5AwX2IVsEY8WEpmeYGG4v7XkNeelUIqkKatVEBri8g-H861HmHfMVM-88hGfWN8zrFuRUlqMOZh-hdla3I';
-    const ON = 'rp_restpush', TASK = 'rp_resttask';
+    const ON = 'rp_restpush', TASK = 'rp_resttask', OPEN = 'rp_opentask';
     const get = k => { try { return localStorage.getItem(k); } catch { return null; } };
     const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
     const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -97,7 +97,7 @@
           return 'on';
         }).catch(e => { console.warn('Notifica recupero', e); set(ON, null); return 'error'; });
       },
-      disable() { api.cancel(); set(ON, null); },
+      disable() { api.cancel(); api.unremind(); set(ON, null); },
       // ora di fine recupero (ms); sostituisce il recupero già programmato
       schedule(at, body) {
         if (api.status() !== 'on') return;
@@ -117,6 +117,25 @@
       },
       // recupero arrivato alla fine: il task è già partito, niente da annullare
       done() { set(TASK, null); },
+      // promemoria "allenamento ancora aperto" all'ora at (ms); keep: non rifarlo se ce n'è già uno
+      remind(at, body, keep) {
+        if (api.status() !== 'on' || (keep && get(OPEN))) return;
+        const id = newId(), prev = get(OPEN);
+        set(OPEN, id);
+        queue(async () => {
+          const sub = await subscription(false);
+          if (!sub) { set(ON, null); return; }
+          try {
+            await call('restSchedule', { id, prev, at: Math.round(at), tag: 'open', sub: sub.toJSON(), title: 'Allenamento ancora aperto', body: body || 'Se hai finito, premi Termina.' });
+          } catch (e) { if (get(OPEN) === id) set(OPEN, null); throw e; } // non programmato: si riprova alla prossima apertura
+        });
+      },
+      unremind() {
+        const id = get(OPEN);
+        if (!id) return;
+        set(OPEN, null);
+        queue(() => call('restCancel', { id }));
+      },
     };
     return api;
   }
