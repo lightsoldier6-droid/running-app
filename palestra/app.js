@@ -492,8 +492,7 @@ function detailModal(id) {
     ${h.exercises.filter(e => e.sets.some(x => x.done)).map(e => `<div class="gdet"><b>${esc(e.variant.name)}</b><span>${e.sets.filter(x => x.done).map(x => (x.kind === 'warmup' ? 'R ' : '') + setText(e.variant, x)).join(' · ')}</span></div>`).join('')}
     ${h.note ? `<p>${esc(h.note)}</p>` : ''}
     <div class="grow"><button class="btn" data-action="repeat" data-id="${esc(h.id)}">Ripeti</button><button class="btn btn2" data-action="save-as-routine" data-id="${esc(h.id)}">Salva come scheda</button></div>
-    <button class="hlink2" data-action="fix-done" data-id="${esc(h.id)}">Correggi durata e fatica</button>
-    <button class="hlink2" data-action="delete" data-id="${esc(h.id)}">Elimina allenamento</button>`);
+    <div class="grow"><button class="btn btn2" data-action="fix-done" data-id="${esc(h.id)}">Correggi durata e fatica</button><button class="btn btn2 gdanger" data-action="delete" data-id="${esc(h.id)}">Elimina</button></div>`);
 }
 
 /* ---------- allenamento in corso ---------- */
@@ -537,6 +536,7 @@ function startWorkout({ routine = null, exercises = null, name = null }) {
     exercises: exercises || (routine ? plannedRoutine(routine, p) : []),
   };
   save();
+  remindOpen();
   wake();
   navigate('session');
 }
@@ -565,6 +565,7 @@ function finish({ rpe, note, name, update, saveNew, minutes }) {
   state.history.push(a);
   state.active = null;
   stopTimer();
+  restPush?.unremind?.();
   save();
   navigate('home');
   summaryModal(a);
@@ -605,7 +606,7 @@ function pushSetting() {
     denied: 'Notifiche bloccate: riattivale in Impostazioni › Notifiche › RunPlan.',
     unsupported: 'Questo browser non riceve notifiche push.',
   }[st] || 'Arriva anche a telefono bloccato o con l’app in secondo piano. Serve l’accesso a RunPlan.';
-  return `<label class="gtoggle"><input type="checkbox" id="push-setting" ${st === 'on' ? 'checked' : ''} ${['on', 'off'].includes(st) ? '' : 'disabled'}> Notifica a fine recupero</label><p class="muted">${note}</p>`;
+  return `<label class="gtoggle"><input type="checkbox" id="push-setting" ${st === 'on' ? 'checked' : ''} ${['on', 'off'].includes(st) ? '' : 'disabled'}> Notifiche: fine recupero e allenamento aperto da 2 ore</label><p class="muted">${note}</p>`;
 }
 function settingsModal() {
   const p = pos();
@@ -645,6 +646,15 @@ let audioCtx;
 function unlockAudio() { try { audioCtx ??= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch {} }
 async function wake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible' && state.active) await navigator.wakeLock.request('screen'); } catch {} }
 const restPush = bridge?.restPush || null;
+// all'apertura: promemoria per l'allenamento in corso se manca; tolto se l'allenamento è stato chiuso altrove
+setTimeout(() => { try { state.active ? remindOpen(true) : restPush?.unremind?.(); } catch {} }, 3000);
+// promemoria push se l'allenamento è ancora aperto dopo OPEN_REMIND (dimenticato di premere Termina)
+const OPEN_REMIND = 120 * 60000;
+function remindOpen(keep) {
+  const a = state.active;
+  if (!a || !restPush?.remind || Date.now() > a.startedAt + OPEN_REMIND - 60000) return;
+  restPush.remind(a.startedAt + OPEN_REMIND, `Sono passate 2 ore da quando hai iniziato «${a.name}». Se hai finito, premi Termina.`, keep);
+}
 function startTimer(sec, body) { state.timer = { end: Date.now() + sec * 1000, total: sec, body: body || '' }; save(); restPush?.schedule(state.timer.end, state.timer.body); tick(); }
 function stopTimer() { if (state.timer) restPush?.cancel(); state.timer = null; }
 // prossima serie da fare, per il testo della notifica
@@ -791,7 +801,7 @@ document.addEventListener('click', ev => {
       ${!r ? `<label class="gtoggle"><input type="checkbox" name="saveNew"> Salvalo anche come nuova scheda</label>` : ''}
       <button class="btn">Salva allenamento</button></form><p class="muted">Con RPE 9–10 la prossima volta non aumento i carichi.</p>`);
   }
-  if (act === 'discard') return confirmAction('Annullare l’allenamento?', 'Le serie di oggi non verranno salvate.', () => { state.active = null; stopTimer(); save(); navigate('home'); });
+  if (act === 'discard') return confirmAction('Annullare l’allenamento?', 'Le serie di oggi non verranno salvate.', () => { state.active = null; stopTimer(); restPush?.unremind?.(); save(); navigate('home'); });
   if (act === 'manual-timer') return openModal('Timer', `<form id="timer-form"><label>Secondi</label><input name="seconds" type="number" min="5" max="3600" value="90" required><button class="btn">Avvia</button></form>`);
   if (act === 'swap') return openPicker('replace-session', i);
   const e = state.active.exercises[i];
@@ -886,10 +896,11 @@ document.addEventListener('change', async ev => {
   if (t.id === 'deload-setting') { state.settings.deload = t.checked; save(); render(); return settingsModal(); }
   if (t.id === 'cycle-week') { state.program.start = E.addDays(E.monday(today()), -(+t.value - 1) * 7); save(); render(); return toast(`Ciclo aggiornato: settimana ${t.value}.`); }
   if (t.id === 'push-setting') {
-    if (!t.checked) { restPush.disable(); return toast('Notifica di fine recupero spenta.'); }
+    if (!t.checked) { restPush.disable(); return toast('Notifiche spente.'); }
     return restPush.enable().then(st => {
       if (st === 'on' && state.timer && state.timer.end > Date.now()) restPush.schedule(state.timer.end, state.timer.body);
-      toast(st === 'on' ? 'Notifica attiva: la ricevi anche a telefono bloccato.' : st === 'denied' ? 'Permesso negato: riattivalo in Impostazioni › Notifiche.' : 'Notifica non attivata.');
+      if (st === 'on') remindOpen();
+      toast(st === 'on' ? 'Notifiche attive: le ricevi anche a telefono bloccato.' : st === 'denied' ? 'Permesso negato: riattivalo in Impostazioni › Notifiche.' : 'Notifica non attivata.');
       settingsModal();
     });
   }

@@ -71,6 +71,7 @@ button{font:inherit;color:inherit}
 .gset.done{background:color-mix(in srgb,var(--z3) 9%,transparent);border-radius:10px}
 .gcheck{width:36px;height:36px;border-radius:50%;border:1.5px solid var(--line);background:var(--card);color:var(--dim);font-size:16px;cursor:pointer}
 .gcheck.on{background:var(--z3);border-color:var(--z3);color:#fff}
+.gdanger{color:var(--red)!important}
 .hlink2{background:none;border:none;color:var(--dim);font-size:13px;font-weight:600;padding:6px 2px;cursor:pointer}
 
 /* timer di recupero */
