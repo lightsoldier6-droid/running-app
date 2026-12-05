@@ -3,7 +3,8 @@
    Il timer di recupero gira nella pagina, ma a telefono bloccato iOS sospende la pagina: il beep non suona.
    Allora la pagina, quando parte un recupero, chiede al server di mandarle una notifica push all'ora di fine:
    - restSchedule (chiamata dall'app, solo utenti con accesso): mette in coda in Cloud Tasks un invio
-     all'ora di fine recupero; se c'era un recupero precedente ancora in coda lo toglie;
+     all'ora di fine recupero; se c'era un recupero precedente ancora in coda lo toglie. Con tag 'open'
+     è il promemoria "allenamento ancora aperto" a 2 ore dall'inizio;
    - restCancel: toglie l'invio in coda (recupero saltato, allenamento chiuso);
    - restFire: eseguita da Cloud Tasks all'ora giusta, manda la notifica Web Push (standard VAPID) al dispositivo.
    Nessun dato salvato: l'indirizzo push del dispositivo viaggia dentro il task.
@@ -25,7 +26,8 @@ const queue = () => getFunctions().taskQueue(`locations/${REGION}/functions/rest
 const ID = /^[a-f0-9]{32}$/;
 // solo i servizi push dei browser: la funzione non deve poter chiamare indirizzi qualsiasi
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
-const MAX_AHEAD = 65 * 60 * 1000; // il timer manuale arriva a 60 minuti
+const MAX_AHEAD = 125 * 60 * 1000; // timer manuale fino a 60 minuti, promemoria "allenamento aperto" a 2 ore
+const TAGS = ['rest', 'open'];
 
 function cleanSub(s) {
   let url;
@@ -51,7 +53,7 @@ exports.restSchedule = onCall(async req => {
   const sub = cleanSub(d.sub);
   const prev = d.prev && d.prev !== d.id ? drop(d.prev) : null;
   await queue().enqueue(
-    { sub, title: text(d.title, 60, 'Recupero finito'), body: text(d.body, 120, 'Prossima serie.'), at },
+    { sub, title: text(d.title, 60, 'Recupero finito'), body: text(d.body, 160, 'Prossima serie.'), at, tag: TAGS.includes(d.tag) ? d.tag : 'rest' },
     { id: d.id, scheduleTime: new Date(Math.max(at, now)), dispatchDeadlineSeconds: 30 },
   );
   await prev;
@@ -65,11 +67,11 @@ exports.restCancel = onCall(async req => {
 });
 
 exports.restFire = onTaskDispatched({ retryConfig: { maxAttempts: 2, minBackoffSeconds: 2 }, rateLimits: { maxConcurrentDispatches: 10 } }, async req => {
-  const { sub, title, body, at } = req.data || {};
+  const { sub, title, body, at, tag } = req.data || {};
   if (Date.now() - at > 2 * 60 * 1000) return; // troppo tardi: non serve più
   webpush.setVapidDetails(process.env.VAPID_SUBJECT, process.env.VAPID_PUBLIC, process.env.VAPID_PRIVATE);
   try {
-    await webpush.sendNotification(cleanSub(sub), JSON.stringify({ title, body, tag: 'rest', at }), { TTL: 120, urgency: 'high' });
+    await webpush.sendNotification(cleanSub(sub), JSON.stringify({ title, body, tag: TAGS.includes(tag) ? tag : 'rest', at }), { TTL: 120, urgency: 'high' });
   } catch (e) {
     // 404/410: il dispositivo ha tolto l'iscrizione; non si riprova
     if (e?.statusCode === 404 || e?.statusCode === 410) return logger.info('iscrizione push scaduta');
